@@ -1,7 +1,7 @@
 /* global HTMLRewriter */
 import ChangelogTopic from './ChangelogTopic';
 import { fetchWithTimeout } from './fetchWithTimeout';
-import { CHANGELOG_CATEGORY_ID, fetchDiscourseTopic, isListedInChangelog } from './discourse';
+import { fetchDiscourseTopic, isInChangelogCategory, isListedInChangelog } from './discourse';
 import { resolveLastVisit } from './lastVisit';
 import { ALL_TAGS, buildTopicPage, parseTopicPath, renderDescriptionMeta, renderList } from './render';
 
@@ -16,11 +16,13 @@ const fetchOrigin = (url, init) => (site ? site.fetch(url, init) : fetch(url, in
 
 // Browsers and the edge may keep a rendered topic for a few minutes.
 const TOPIC_MAX_AGE_SECONDS = 300;
-const UPSTREAM_CACHE_TTL_SECONDS = 300;
+// Short, so a freshly generated changelog (and its new posts) is picked up within a minute.
+const UPSTREAM_CACHE_TTL_SECONDS = 60;
 
-// The full changelog (all topics, ~1 MB) is read for Release Management API entries and to recognise topics of the
-// changelog subcategories. Keep the parsed copy around in this isolate so it is not parsed again for every request.
-const FULL_CHANGELOG_TTL_MS = 5 * 60 * 1000;
+// The full changelog (all topics, ~1 MB) is only read for Release Management API entries, and as the fallback to
+// recognise a topic whose category is not in the category list yet. Keep the parsed copy around in this isolate so it
+// is not parsed again for every such request; a failed refresh keeps serving the previous copy.
+const FULL_CHANGELOG_TTL_MS = UPSTREAM_CACHE_TTL_SECONDS * 1000;
 let fullChangelog = { loadedAt: 0, json: null };
 
 const setCorsHeaders = (response) => {
@@ -48,8 +50,13 @@ const loadFullChangelog = async () => {
   return json || fullChangelog.json;
 };
 
+// The small list of changelog category ids the build job writes next to changelog.json; null when unavailable.
+const loadChangelogCategories = () => fetchJson(`https://${CDN_HOST}/changelog_categories.json`);
+
 // An upstream did not answer in time or is unusable: an error, never cached, and not a missing page.
-const errorResponse = (status, text) => new Response(text, { status, headers: { 'Cache-Control': 'no-store' } });
+// reason is sent as X-Proxy-Error-Reason, like X-Proxy-404-Reason for a missing page.
+const errorResponse = (status, text, reason = text) =>
+  new Response(text, { status, headers: { 'Cache-Control': 'no-store', 'X-Proxy-Error-Reason': reason } });
 
 // The generic bitrise.io 404 page, served with a real 404 status.
 // reason is sent as X-Proxy-404-Reason, so a 404 can be traced without the worker's logs.
@@ -204,19 +211,27 @@ const handleTopic = async (urlObject, env, ctx) => {
     return fetchDiscourseTopic(parsed.path, env, ctx);
   };
 
-  const [template, { topic, cacheStatus }] = await Promise.all([
+  const [template, { topic, cacheStatus, failure }] = await Promise.all([
     fetchTemplate(templateUrl(urlObject, '/changelog/topic')),
     loadTopic(),
   ]);
   if (!template) return errorResponse(504, 'Upstream timeout');
-  if (!topic) return notFoundResponse('topic-not-found');
+  if (!topic) {
+    // Only a topic that does not exist is a 404; Discourse being throttled or down is an error.
+    const { status, reason } = failure || { status: 404, reason: 'topic-not-found' };
+    return status === 404 ? notFoundResponse(reason) : errorResponse(status, 'Topic unavailable', reason);
+  }
   if (!template.ok || !isHtml(template)) return notFoundResponse(`template-${template.status}`);
-  // Any Discourse topic can be asked for by id; only changelog posts are pages here. Topics of the changelog
-  // category are; those of its subcategories are recognised by being in the generated changelog.json.
-  if (parsed.kind === 'discourse' && topic.category_id !== CHANGELOG_CATEGORY_ID) {
-    const changelog = await loadFullChangelog();
-    if (!changelog) return errorResponse(503, 'Changelog unavailable');
-    if (!isListedInChangelog(topic, changelog)) return notFoundResponse(`category-${topic.category_id}`);
+  // Any Discourse topic can be asked for by id; only changelog posts are pages here. A topic is one when it is in
+  // the changelog category or one of its subcategories (changelog_categories.json, which does not wait for a new
+  // post). Failing that it is still one if the generated changelog.json lists it.
+  if (parsed.kind === 'discourse' && !isInChangelogCategory(topic, null)) {
+    const categories = await loadChangelogCategories();
+    if (!isInChangelogCategory(topic, categories)) {
+      const changelog = await loadFullChangelog();
+      if (!changelog) return errorResponse(503, 'Changelog unavailable', 'changelog-unavailable');
+      if (!isListedInChangelog(topic, changelog)) return notFoundResponse(`category-${topic.category_id}`);
+    }
   }
 
   return renderTopicPage(template, new ChangelogTopic(topic), cacheStatus);

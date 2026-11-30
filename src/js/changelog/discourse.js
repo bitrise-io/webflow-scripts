@@ -233,22 +233,46 @@ export const fetchDiscourseCached = async (urlObject, env, ctx) => {
   return refresh();
 };
 
+// What a failed Discourse answer means for the visitor. Only a topic Discourse says does not exist (or will not show
+// to the proxy) is a missing page; a throttled or failing Discourse is an error that must not be mistaken for one,
+// so crawlers and caches do not record the page as gone.
+export const classifyTopicFailure = (upstreamStatus) => {
+  if (upstreamStatus === 404 || upstreamStatus === 410) return { status: 404, reason: `discourse-${upstreamStatus}` };
+  if (upstreamStatus === 401 || upstreamStatus === 403) return { status: 404, reason: `discourse-${upstreamStatus}` };
+  if (upstreamStatus === 429) return { status: 503, reason: 'discourse-429' };
+  return { status: 503, reason: `discourse-unavailable-${upstreamStatus}` };
+};
+
 /**
  * Loads a topic from Discourse through the edge and KV caches.
  * @param {string} topicPath - "slug/id" (or just "id")
  * @param {object} env
  * @param {{ waitUntil: (promise: Promise<unknown>) => void }} ctx
- * @returns {Promise<{ topic: object | null, cacheStatus: string }>} topic is null when it cannot be loaded
+ * @returns {Promise<{ topic: object | null, cacheStatus: string, failure?: { status: number, reason: string } }>}
+ *   topic is null when it cannot be loaded; failure then says why and which status to answer with
  */
 export const fetchDiscourseTopic = async (topicPath, env, ctx) => {
   const urlObject = new URL(`https://${DISCOURSE_HOST}/t/${topicPath}.json`);
-  const { response, cacheStatus } = await fetchDiscourseCached(urlObject, env, ctx);
-  if (!response.ok) return { topic: null, cacheStatus };
+  let result;
+  try {
+    result = await fetchDiscourseCached(urlObject, env, ctx);
+  } catch (error) {
+    console.log('discourse topic load failed', String(error));
+    return { topic: null, cacheStatus: 'BYPASS', failure: { status: 503, reason: 'discourse-exception' } };
+  }
+  const { response, cacheStatus } = result;
+  if (!response.ok) {
+    console.log('discourse topic not ok', topicPath, response.status, cacheStatus);
+    return { topic: null, cacheStatus, failure: classifyTopicFailure(response.status) };
+  }
   try {
     const topic = await response.json();
-    return { topic: topic.errors && topic.errors.length ? null : topic, cacheStatus };
+    if (topic.errors && topic.errors.length) {
+      return { topic: null, cacheStatus, failure: { status: 404, reason: 'discourse-errors' } };
+    }
+    return { topic, cacheStatus };
   } catch (error) {
-    return { topic: null, cacheStatus };
+    return { topic: null, cacheStatus, failure: { status: 502, reason: 'discourse-bad-json' } };
   }
 };
 
@@ -256,9 +280,20 @@ export const fetchDiscourseTopic = async (topicPath, env, ctx) => {
 export const CHANGELOG_CATEGORY_ID = 6;
 
 /**
- * Whether a topic is in the changelog the build job generated, which also holds the topics of the changelog
- * subcategories (Steps, Stacks, Website, ...). Used instead of asking Discourse for the subcategories: the worker's
- * API key cannot list categories, and anonymous requests from Cloudflare are rate limited.
+ * Whether a topic is in a category the changelog is made of. changelog_categories.json is written by the build job
+ * from the categories of the topics it lists (the changelog category and its subcategories: Steps, Stacks, Website,
+ * ...). Categories change rarely, so unlike the topic list this does not lag behind a new post.
+ * @param {{ category_id: number }} topic
+ * @param {{ categories: number[] } | null} categoryList - changelog_categories.json
+ * @returns {boolean}
+ */
+export const isInChangelogCategory = (topic, categoryList) =>
+  topic.category_id === CHANGELOG_CATEGORY_ID ||
+  Boolean(categoryList && categoryList.categories.includes(topic.category_id));
+
+/**
+ * Whether a topic is in the changelog the build job generated. The fallback for a topic whose category is not
+ * (yet) in the category list, e.g. one in a brand new subcategory.
  * @param {{ id: number }} topic
  * @param {{ topic_list: { topics: { id: number }[] } }} changelog - changelog.json
  * @returns {boolean}
