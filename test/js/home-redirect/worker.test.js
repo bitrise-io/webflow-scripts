@@ -73,3 +73,38 @@ describe('/home', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });
+
+describe('through the SITE binding (bitrise-external-pages)', () => {
+  const site = { fetch: vi.fn() };
+  beforeEach(() => {
+    site.fetch.mockReset();
+    site.fetch.mockResolvedValue(new Response('site', { headers: { 'Content-Type': 'text/html' } }));
+  });
+  const fetchWithSite = (url, headers = {}) => worker.fetch(new Request(url, { headers }), { SITE: site }, ctx);
+
+  it('serves / from the binding when not logged in', async () => {
+    const response = await fetchWithSite('https://bitrise.io/');
+    expect(await response.text()).toBe('site');
+    expect(site.fetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expectNoCacheHeaders(response);
+  });
+
+  it('serves /home from the binding without cookies when logged in', async () => {
+    const response = await fetchWithSite('https://bitrise.io/home', { Cookie: 'webflow_user_redirect=1' });
+    expect(await response.text()).toBe('site');
+    expect(site.fetch).toHaveBeenCalledWith(
+      'https://bitrise.io/',
+      expect.objectContaining({ headers: expect.any(Headers) }),
+    );
+    expect(site.fetch.mock.calls[0][1].headers.get('Cookie')).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('still redirects logged-in visitors on / without asking the binding', async () => {
+    const response = await fetchWithSite('https://bitrise.io/', { Cookie: 'webflow_user_redirect=1' });
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location')).toBe('https://app.bitrise.io/');
+    expect(site.fetch).not.toHaveBeenCalled();
+  });
+});

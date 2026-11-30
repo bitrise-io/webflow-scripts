@@ -11,3 +11,8 @@ routes = [
   { pattern = "bitrise.io/", zone_name = "bitrise.io" },
   { pattern = "bitrise.io/home", zone_name = "bitrise.io" },
 ]
+
+# the homepage through the bitrise-external-pages Worker (fetchOrigin in worker.js)
+[[services]]
+binding = "SITE"
+service = "bitrise-external-pages"
