@@ -92,9 +92,10 @@ async function fetchWithRetry(url, attempt = 0) {
 /**
  *
  * @param {string} category
+ * @param {Set<number>} [categoryIds] - collects the category of every topic seen (subcategories included)
  * @returns {Promise<DiscourseTopic[]>}
  */
-async function fetchCategory(category) {
+async function fetchCategory(category, categoryIds = new Set()) {
   const skipTag = 'skip-changelog';
 
   const skipTopics = [24064, 24172, 24514, 24668, 24786, 24951];
@@ -112,6 +113,10 @@ async function fetchCategory(category) {
     /** @type {DiscourseCategoryResponse} */
     const json = await response.json();
     process.stdout.write('.');
+
+    json.topic_list.topics.forEach((topic) => {
+      if (topic.category_id) categoryIds.add(topic.category_id);
+    });
 
     const pageTopics = json.topic_list.topics
       .filter((topic) => !topic.pinned) // skip if pinned
@@ -234,7 +239,9 @@ async function buildChangelog() {
   // const productUpdatesTopics = await fetchCategory("/c/product-updates/42.json");
   // productUpdatesTopics.forEach((topic) => topics.push(topic));
 
-  const changelogTopics = await fetchCategory('/c/changelog/6.json');
+  // The category list is what the worker uses to recognise a new post without waiting for this job (see discourse.js).
+  const categoryIds = new Set([6]);
+  const changelogTopics = await fetchCategory('/c/changelog/6.json', categoryIds);
   changelogTopics.forEach((topic) => topics.push(topic));
 
   // Chain the requests so they run one after another (parallel calls would defeat the throttling)
@@ -277,6 +284,14 @@ async function buildChangelog() {
     }),
   );
 
+  process.stdout.write(` \x1b[32mdone\x1b[0m\n`);
+
+  const filenameCategories = './changelog_categories.json';
+  process.stdout.write(`Writing ${filenameCategories}: `);
+  await fs.promises.writeFile(
+    filenameCategories,
+    JSON.stringify({ timestamp: new Date(), categories: [...categoryIds].sort((a, b) => a - b) }),
+  );
   process.stdout.write(` \x1b[32mdone\x1b[0m\n`);
 
   process.stdout.write('Generating RSS feed: ');

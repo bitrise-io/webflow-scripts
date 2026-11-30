@@ -33,6 +33,7 @@ workflows:
 
             gcloud storage cp /bitrise/src/changelog.json gs://web-cdn.bitrise.io/changelog.json
             gcloud storage cp /bitrise/src/changelog_latest.json gs://web-cdn.bitrise.io/changelog_latest.json
+            gcloud storage cp /bitrise/src/changelog_categories.json gs://web-cdn.bitrise.io/changelog_categories.json
 
             gcloud storage cp /bitrise/src/changelog.xml gs://web-cdn.bitrise.io/changelog.xml
     summary: Collect topics from discuss.bitrise.io and upload the collection to
@@ -393,7 +394,7 @@ workflows:
     triggers:
       push:
       - changed_files:
-          regex: (src/js/changelog/(worker\.js|wrangler\.toml|discourse\.js|render\.js|lastVisit\.js|ChangelogTopic\.js)|src/js/shared/format\.js)
+          regex: (src/js/changelog/(worker\.js|wrangler\.toml|discourse\.js|fetchWithTimeout\.js|render\.js|lastVisit\.js|ChangelogTopic\.js)|src/js/shared/format\.js)
         branch: main
     meta:
       bitrise.io:
