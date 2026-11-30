@@ -12,25 +12,30 @@ const NO_CACHE_HEADERS = {
   'Vary': 'Cookie, Referer',
 };
 
+// The homepage comes through the SITE service binding, the bitrise-external-pages Worker, when it is set: it serves the
+// page when it has it and passes the request to Webflow otherwise. A plain fetch() to bitrise.io from a Worker goes to
+// the origin (Webflow) and skips that Worker's routes.
+const fetchOrigin = (env, input, init) => (env && env.SITE ? env.SITE.fetch(input, init) : fetch(input, init));
+
 export default {
-  async fetch(request, _env, ctx) {
+  async fetch(request, env, ctx) {
     ctx.passThroughOnException();
     const { pathname } = new URL(request.url);
     const cookies = request.headers.get('Cookie') || '';
     const isLoggedIn = parseCookieValue(cookies, REDIRECT_COOKIE) === '1';
 
     if (pathname === '/') {
-      if (!isLoggedIn) return withNoCacheHeaders(await fetch(request));
+      if (!isLoggedIn) return withNoCacheHeaders(await fetchOrigin(env, request));
       return withNoCacheHeaders(Response.redirect(isBitriseReferrer(request) ? BITRISE_HOME : APP_URL, 302));
     }
 
     if (pathname === '/home') {
       if (!isLoggedIn) return withNoCacheHeaders(Response.redirect(BITRISE_ROOT, 302));
-      // /home doesn't exist on origin; fetch / directly to serve the marketing homepage.
+      // /home doesn't exist on origin; fetch / to serve the marketing homepage.
       // Strip cookies so the origin sees a non-logged-in request.
       const headers = new Headers(request.headers);
       headers.delete('Cookie');
-      return withNoCacheHeaders(await fetch(BITRISE_ROOT, { headers }));
+      return withNoCacheHeaders(await fetchOrigin(env, BITRISE_ROOT, { headers }));
     }
 
     // Intended to be unreachable: wrangler.toml routes this worker only to / and /home
