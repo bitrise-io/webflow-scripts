@@ -65,15 +65,26 @@ describe('changelog worker, topic page errors', () => {
     expect(response.headers.get('X-Proxy-404-Reason')).toBe('discourse-404');
   });
 
-  it('answers 503, not 404, while Discourse is throttling', async () => {
+  it('sends the visitor to Discourse, not a 404, while Discourse is throttling the worker', async () => {
+    mockUpstreams({
+      'https://bitrise.io/changelog/topic': template,
+      'https://discuss.bitrise.io/': () => json({}, 429),
+    });
+    const response = await call();
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location')).toBe('https://discuss.bitrise.io/t/new-post/26573');
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('X-Proxy-Error-Reason')).toBe('discourse-429');
+  });
+
+  it('also redirects when Discourse is down', async () => {
     mockUpstreams({
       'https://bitrise.io/changelog/topic': template,
       'https://discuss.bitrise.io/': () => json({}, 500),
     });
     const response = await call();
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(302);
     expect(response.headers.get('X-Proxy-Error-Reason')).toBe('discourse-unavailable-500');
-    expect(response.headers.get('Cache-Control')).toBe('no-store');
   });
 
   it('404s a topic of another category with the category in the reason', async () => {
