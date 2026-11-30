@@ -1,7 +1,7 @@
 /* global HTMLRewriter */
 import ChangelogTopic from './ChangelogTopic';
 import { fetchWithTimeout } from './fetchWithTimeout';
-import { fetchDiscourseTopic, isInChangelogCategory, isListedInChangelog } from './discourse';
+import { DISCOURSE_HOST, fetchDiscourseTopic, isInChangelogCategory, isListedInChangelog } from './discourse';
 import { resolveLastVisit } from './lastVisit';
 import { ALL_TAGS, buildTopicPage, parseTopicPath, renderDescriptionMeta, renderList } from './render';
 
@@ -72,6 +72,19 @@ const notFoundResponse = async (reason) => {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Proxy-404-Reason': reason },
   });
 };
+
+// Failsafe for a topic the worker cannot load right now: send the visitor to the topic on Discourse. Not the
+// best experience, but they arrive at the content. Temporary and never cached, so the page is served by the worker
+// again as soon as Discourse lets it through.
+const discourseRedirect = (topicPath, reason) =>
+  new Response(null, {
+    status: 302,
+    headers: {
+      Location: `https://${DISCOURSE_HOST}/t/${topicPath}`,
+      'Cache-Control': 'no-store',
+      'X-Proxy-Error-Reason': reason,
+    },
+  });
 
 // The page template from the origin; null when it cannot be loaded in time.
 const fetchTemplate = async (url) => {
@@ -219,7 +232,10 @@ const handleTopic = async (urlObject, env, ctx) => {
   if (!topic) {
     // Only a topic that does not exist is a 404; Discourse being throttled or down is an error.
     const { status, reason } = failure || { status: 404, reason: 'topic-not-found' };
-    return status === 404 ? notFoundResponse(reason) : errorResponse(status, 'Topic unavailable', reason);
+    if (status === 404) return notFoundResponse(reason);
+    // Discourse is throttling or failing the worker: the visitor can still read the post on Discourse itself.
+    if (parsed.kind === 'discourse') return discourseRedirect(parsed.path, reason);
+    return errorResponse(status, 'Topic unavailable', reason);
   }
   if (!template.ok || !isHtml(template)) return notFoundResponse(`template-${template.status}`);
   // Any Discourse topic can be asked for by id; only changelog posts are pages here. A topic is one when it is in
