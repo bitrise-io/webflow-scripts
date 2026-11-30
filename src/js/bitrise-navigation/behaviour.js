@@ -1,88 +1,173 @@
 // ---------------------------------------------------------------------------
 // Behaviour — CSS-first approach
 //
-// The Webflow nav CSS handles ALL animations via :has() selectors,
-// grid-template-rows transitions, and clip-path keyframes.
-// This JS only toggles state: classes and aria-expanded attributes.
+// The site's nav CSS handles ALL animations and visibility via the `w--open` class
+// (grid-template-rows transitions, clip paths, :has() selectors). This JS only toggles
+// that class and the matching aria-expanded attributes, mirroring the script the page
+// itself runs for its own nav. Selectors are scoped to the shadow root, and document
+// level listeners use composedPath() because events from inside a shadow root are
+// retargeted to the host.
 // ---------------------------------------------------------------------------
 
-const MOBILE_MQ = '(max-width: 1115px)';
+const DESKTOP_MQ = '(min-width: 1116px)';
+const DROPDOWN = '.nav_dropdown_component';
 
 // ---------------------------------------------------------------------------
 // Dropdowns
 // ---------------------------------------------------------------------------
 
 /**
- * Set a dropdown's open/closed state.
+ * The toggle button and the panel of a dropdown. Direct children only, since panels can nest links.
  * @param {Element} dropdown - A .nav_dropdown_component element
- * @param {boolean} open
+ * @returns {{ toggle: Element|null, panel: Element|null }}
  */
-function setDropdownOpen(dropdown, open) {
-  const toggle = dropdown.querySelector('.w-dropdown-toggle');
-  if (!toggle) return;
-  toggle.setAttribute('aria-expanded', String(open));
-  toggle.classList.toggle('w--open', open);
-  dropdown.querySelector('.w-dropdown-list')?.classList.toggle('w--open', open);
+function parts(dropdown) {
+  return {
+    toggle: dropdown.querySelector(':scope > .nav_links_link'),
+    panel: dropdown.querySelector(':scope > .nav_dropdown_mega_wrap'),
+  };
 }
 
 /**
- * Close every open dropdown in the shadow root.
- * @param {ShadowRoot} root
+ * @param {Element} dropdown
+ * @returns {boolean}
  */
-function closeAllDropdowns(root) {
-  root.querySelectorAll('.nav_dropdown_component.w-dropdown').forEach((d) => setDropdownOpen(d, false));
+function isOpen(dropdown) {
+  return parts(dropdown).panel?.classList.contains('w--open') ?? false;
 }
 
 /**
- * Bind hover (desktop) and click (mobile) listeners on all dropdowns.
+ * Bind hover, click, keyboard and outside-click handling on all dropdowns.
  * @param {ShadowRoot} root
  * @returns {() => void} cleanup function
  */
 function bindDropdowns(root) {
-  const mql = window.matchMedia(MOBILE_MQ);
-  const dropdowns = root.querySelectorAll('.nav_dropdown_component.w-dropdown');
-  const controllers = [];
+  const ac = new AbortController();
+  const { signal } = ac;
+  const dropdowns = [...root.querySelectorAll(DROPDOWN)];
+  const mql = window.matchMedia(DESKTOP_MQ);
+  const closeTimers = new Map();
+
+  /**
+   * @param {Element} dropdown
+   * @param {boolean} isOpening
+   * @param {boolean} [switching] - another dropdown was open, so skip the open animation
+   */
+  function setOpen(dropdown, isOpening, switching = false) {
+    const { toggle, panel } = parts(dropdown);
+    if (!toggle || !panel) return;
+    clearTimeout(closeTimers.get(dropdown));
+    if (isOpening || switching) {
+      panel.classList.toggle('is-switching', switching);
+    } else {
+      panel.classList.remove('is-switching');
+    }
+    toggle.setAttribute('aria-expanded', String(isOpening));
+    toggle.classList.toggle('w--open', isOpening);
+    panel.classList.toggle('w--open', isOpening);
+  }
+
+  /** @param {Element} dropdown */
+  function open(dropdown) {
+    clearTimeout(closeTimers.get(dropdown));
+    if (isOpen(dropdown)) return;
+    const another = dropdowns.some((d) => d !== dropdown && isOpen(d));
+    dropdowns.forEach((d) => d !== dropdown && isOpen(d) && setOpen(d, false, true));
+    setOpen(dropdown, true, another);
+  }
+
+  const closeAll = () => dropdowns.forEach((d) => isOpen(d) && setOpen(d, false));
 
   dropdowns.forEach((dropdown) => {
-    const ac = new AbortController();
-    controllers.push(ac);
-    const toggle = dropdown.querySelector('.w-dropdown-toggle');
-    if (!toggle) return;
+    const { toggle, panel } = parts(dropdown);
+    if (!toggle || !panel) return;
+    const delay = Number(dropdown.dataset.delay ?? 0);
+    let hovering = false;
+    setOpen(dropdown, false);
 
-    // Desktop: hover
-    dropdown.addEventListener(
-      'mouseenter',
-      () => {
-        if (mql.matches) return;
-        closeAllDropdowns(root);
-        setDropdownOpen(dropdown, true);
-      },
-      { signal: ac.signal },
-    );
+    if (dropdown.dataset.hover === 'true') {
+      dropdown.addEventListener(
+        'pointerenter',
+        (e) => {
+          if (e.pointerType !== 'mouse') return;
+          hovering = true;
+          if (mql.matches) open(dropdown);
+        },
+        { signal },
+      );
+      dropdown.addEventListener(
+        'pointerleave',
+        (e) => {
+          if (e.pointerType !== 'mouse') return;
+          hovering = false;
+          if (mql.matches && isOpen(dropdown)) {
+            clearTimeout(closeTimers.get(dropdown));
+            closeTimers.set(
+              dropdown,
+              window.setTimeout(() => setOpen(dropdown, false), delay),
+            );
+          }
+        },
+        { signal },
+      );
+    }
 
-    dropdown.addEventListener(
-      'mouseleave',
-      () => {
-        if (mql.matches) return;
-        setDropdownOpen(dropdown, false);
-      },
-      { signal: ac.signal },
-    );
-
-    // Mobile: click (only when mobile menu is open)
     toggle.addEventListener(
       'click',
-      (e) => {
-        if (!mql.matches) return;
-        e.preventDefault();
-        const isOpen = toggle.getAttribute('aria-expanded') === 'true';
-        setDropdownOpen(dropdown, !isOpen);
+      () => {
+        if (isOpen(dropdown) && !(hovering && mql.matches)) setOpen(dropdown, false);
+        else open(dropdown);
       },
-      { signal: ac.signal },
+      { signal },
+    );
+
+    toggle.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        if (isOpen(dropdown)) setOpen(dropdown, false);
+        else open(dropdown);
+      },
+      { signal },
+    );
+
+    dropdown.addEventListener(
+      'focusout',
+      (e) => {
+        if (mql.matches && !dropdown.contains(e.relatedTarget)) setOpen(dropdown, false);
+      },
+      { signal },
     );
   });
 
-  return () => controllers.forEach((ac) => ac.abort());
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape') return;
+      const openDropdown = dropdowns.find(isOpen);
+      if (!openDropdown) return;
+      closeAll();
+      if (openDropdown.contains(root.activeElement)) parts(openDropdown).toggle?.focus();
+    },
+    { signal },
+  );
+
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!mql.matches) return;
+      const inside = e.composedPath().some((node) => node instanceof Element && node.matches?.(DROPDOWN));
+      if (!inside) closeAll();
+    },
+    { signal },
+  );
+
+  return () => {
+    ac.abort();
+    closeTimers.forEach(clearTimeout);
+    closeAll();
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -90,102 +175,30 @@ function bindDropdowns(root) {
 // ---------------------------------------------------------------------------
 
 /**
- * Bind the mobile hamburger toggle button.
- * CSS handles clip-path animation and hamburger line transforms.
- * JS only toggles .w--open and manages body scroll lock.
+ * Bind the mobile hamburger button. CSS animates the menu and the hamburger lines from the `w--open` class;
+ * JS toggles the class and locks page scroll (the site does that with a body:has() rule, which cannot reach
+ * the document body from inside a shadow root).
  * @param {ShadowRoot} root
  * @returns {() => void} cleanup function
  */
 function bindMobileMenu(root) {
-  const toggle = root.querySelector('.w-nav-button');
-  const menu = root.querySelector('.w-nav-menu');
-  const nav = root.querySelector('.nav_component');
-  if (!toggle || !menu) return () => {};
-
-  // Webflow JS creates .w-nav-overlay dynamically; we do the same.
-  let overlay = root.querySelector('.w-nav-overlay');
-  if (!overlay && nav) {
-    overlay = document.createElement('div');
-    overlay.className = 'w-nav-overlay';
-    overlay.setAttribute('data-wf-ignore', '');
-    nav.appendChild(overlay);
-  }
+  const button = root.querySelector('.nav_btn_wrap');
+  const menu = root.querySelector('.nav_menu_wrap');
+  if (!button || !menu) return () => {};
 
   const ac = new AbortController();
-  /** The original parent and next sibling so we can move the menu back. */
-  const menuParent = menu.parentNode;
-  const menuNextSibling = menu.nextSibling;
 
-  // Hamburger line elements for inline transforms (matching original Webflow JS).
-  const lines = toggle.querySelectorAll('.nav_btn_line');
-  const topLine = lines[0];
-  const midLine = lines[1];
-  const botLine = lines[2];
-
-  /**
-   * Apply transforms to hamburger lines to match the open/closed state.
-   * @param {boolean} open - Whether the menu is open, which determines the transform applied.
-   */
-  function setHamburgerState(open) {
-    if (topLine) {
-      topLine.style.transform = open
-        ? 'translate3d(0px, 0.425rem, 0px) scale3d(1, 1, 1) rotateX(0deg) rotateY(0deg) rotateZ(45deg) skew(0deg, 0deg)'
-        : '';
-      topLine.style.transformStyle = open ? 'preserve-3d' : '';
-    }
-    if (midLine) {
-      midLine.style.opacity = open ? '0' : '';
-    }
-    if (botLine) {
-      botLine.style.transform = open
-        ? 'translate3d(0px, -0.425rem, 0px) scale3d(1, 1, 1) rotateX(0deg) rotateY(0deg) rotateZ(-45deg) skew(0deg, 0deg)'
-        : '';
-      botLine.style.transformStyle = open ? 'preserve-3d' : '';
-    }
-  }
-
-  /**
-   * Set the menu open or closed.
-   * @param {boolean} open - Whether the menu should be open.
-   */
+  /** @param {boolean} open */
   function setMenuOpen(open) {
-    toggle.classList.toggle('w--open', open);
-    toggle.setAttribute('aria-expanded', String(open));
-    setHamburgerState(open);
-
-    if (open) {
-      // Move menu into overlay (like original Webflow JS).
-      if (overlay) {
-        overlay.style.display = 'block';
-        overlay.style.height = `${document.documentElement.scrollHeight}px`;
-        overlay.appendChild(menu);
-        menu.setAttribute('data-nav-menu-open', '');
-      }
-      document.body.style.overflow = 'hidden';
-    } else {
-      closeAllDropdowns(root);
-      // Move menu back to original position.
-      if (overlay) {
-        menu.removeAttribute('data-nav-menu-open');
-        if (menuNextSibling) {
-          menuParent.insertBefore(menu, menuNextSibling);
-        } else {
-          menuParent.appendChild(menu);
-        }
-        overlay.style.display = '';
-        overlay.style.height = '';
-      }
-      document.body.style.overflow = '';
-    }
+    button.classList.toggle('w--open', open);
+    button.setAttribute('aria-expanded', String(open));
+    menu.classList.toggle('w--open', open);
+    document.body.style.overflow = open ? 'hidden' : '';
   }
 
-  toggle.addEventListener(
-    'click',
-    () => {
-      setMenuOpen(!toggle.classList.contains('w--open'));
-    },
-    { signal: ac.signal },
-  );
+  button.addEventListener('click', () => setMenuOpen(!button.classList.contains('w--open')), {
+    signal: ac.signal,
+  });
 
   return () => {
     ac.abort();

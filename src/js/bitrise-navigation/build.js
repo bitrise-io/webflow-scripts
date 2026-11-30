@@ -5,12 +5,19 @@ const { JSDOM } = require('jsdom');
 const FETCH_TIMEOUT_MS = 30000;
 const SOURCE_URL = 'https://bitrise.io/';
 
-// Selectors & patterns — centralised so they're easy to update when Webflow changes.
-const VERSION = 'v2';
-const NAV_SELECTOR = 'nav.nav_component';
-const FOOTER_SELECTOR = '.page-wrapper > footer';
-const CSS_HREF_PATTERN = /\.shared\.[a-z0-9.]+\.min\.css/;
+// Selectors & patterns — centralised so they're easy to update when the site markup changes.
+// The homepage is an Astro site that embeds the Webflow-exported design, so the styles the navigation and footer
+// need are split across two stylesheets: Webflow's shared CSS and Astro's `webflow-css` bundle (which holds the
+// nav/footer rules and the design tokens). Both are required, and they must be concatenated in page order.
+const VERSION = 'v3';
+const NAV_SELECTOR = '.nav_component';
+const FOOTER_SELECTOR = 'footer.footer_wrap';
+const CSS_HREF_PATTERNS = [/\/wf\/css\/[^?#]*\.shared\.[^?#]*\.css/, /\/_astro\/webflow-css\.[^?#]*\.css/];
 const TARGET_ORIGIN = 'https://bitrise.io';
+// The site serves its fonts without CORS headers, so a page on any other origin (docs, app, support) cannot load
+// them by URL. The upright faces of the families the navigation and footer actually use are embedded in the CSS as
+// data: URIs instead. (Other faces in the stylesheet, like the italics or the `TTNorms` alias, are unused here.)
+const INLINE_FONT_FAMILIES = ['TT Norms Pro', 'IBM Plex Mono'];
 
 const ABSOLUTE_URL_RE = /^(https?:\/\/|\/\/|#|mailto:|tel:|javascript:|data:)/i;
 
@@ -69,15 +76,67 @@ function rewriteURLs(element) {
  * @returns {Promise<Response>}
  */
 async function safeFetch(url, label) {
-  process.stdout.write(`Fetching ${label}: `);
   const response = await fetch(url, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`${label} returned ${response.status} ${response.statusText}`);
   }
-  process.stdout.write(`\x1b[32mdone\x1b[0m\n`);
+  process.stdout.write(`Fetching ${label}: \x1b[32mdone\x1b[0m\n`);
   return response;
+}
+
+const CSS_URL_RE = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
+
+/**
+ * Rewrite relative and root-relative `url()` references in CSS (fonts, background images) to absolute URLs.
+ * The CSS ends up on a different origin than the site, where root-relative paths would 404.
+ * @param {string} css
+ * @param {string} cssUrl - absolute URL the stylesheet was fetched from; relative references resolve against it
+ * @returns {string}
+ */
+function rewriteCSSUrls(css, cssUrl) {
+  return css.replace(CSS_URL_RE, (match, quote, url) => {
+    if (ABSOLUTE_URL_RE.test(url)) return match;
+    try {
+      return `url(${quote}${new URL(url, cssUrl).href}${quote})`;
+    } catch {
+      return match;
+    }
+  });
+}
+
+const FONT_FACE_RE = /@font-face\s*\{[^}]*\}/g;
+const FONT_MIME = { woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf' };
+
+/**
+ * Embed the font files of the INLINE_FONT_FAMILIES @font-face rules as base64 data: URIs (the CSS must already
+ * have absolute URLs).
+ * @param {string} css
+ * @returns {Promise<string>}
+ */
+async function inlineFonts(css) {
+  const rules = [...new Set(css.match(FONT_FACE_RE) || [])].filter((rule) => {
+    const family = /font-family:\s*["']?([^;"'}]+)/.exec(rule)?.[1].trim();
+    return INLINE_FONT_FAMILIES.includes(family) && !/font-style:\s*(italic|oblique)/.test(rule);
+  });
+  const isRemote = (url) => /^https?:\/\//i.test(url);
+  const urls = [...new Set(rules.flatMap((rule) => [...rule.matchAll(CSS_URL_RE)].map((m) => m[2]).filter(isRemote)))];
+  const dataUris = new Map(
+    await Promise.all(
+      urls.map(async (url) => {
+        const response = await safeFetch(url, `font ${url.split('/').pop()}`);
+        const mime = FONT_MIME[url.split('.').pop()] || 'application/octet-stream';
+        return [url, `data:${mime};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`];
+      }),
+    ),
+  );
+  return rules.reduce((result, rule) => {
+    const inlined = rule.replace(CSS_URL_RE, (match, quote, url) =>
+      dataUris.has(url) ? `url(${dataUris.get(url)})` : match,
+    );
+    return result.split(rule).join(inlined);
+  }, css);
 }
 
 /**
@@ -147,18 +206,36 @@ async function buildNavigation() {
     html.footer = footerElement.outerHTML;
   }
 
-  // --- Find the shared CSS URL ---
-  process.stdout.write(`Finding CSS URL: `);
-  const linkElements = [...document.querySelectorAll('link[rel="stylesheet"][href]')];
-  const cssLink = linkElements.find((el) => CSS_HREF_PATTERN.test(el.getAttribute('href')));
-  if (!cssLink) {
-    process.stdout.write(`\x1b[33mnot found\x1b[0m\n`);
-    errors.push(`CSS <link> matching ${CSS_HREF_PATTERN} not found`);
-  } else {
-    process.stdout.write(`\x1b[32mdone\x1b[0m\n`);
-    const cssUrl = cssLink.getAttribute('href');
-    const cssResponse = await safeFetch(cssUrl, 'CSS');
-    css = await cssResponse.text();
+  // --- Collect the styles ---
+  // Page order is kept so the cascade matches the site. Every pattern must match one stylesheet. Inline <style>
+  // blocks in the head are Astro's component styles, which include some of the navigation rules
+  // (e.g. `.nav_desktop_inner { display: contents }`), so they are included too.
+  process.stdout.write(`Finding CSS: `);
+  const headStyles = [...document.head.querySelectorAll('link[rel="stylesheet"][href], style')];
+  const sources = [];
+  CSS_HREF_PATTERNS.forEach((pattern) => {
+    const link = headStyles.find((el) => el.tagName === 'LINK' && pattern.test(el.getAttribute('href')));
+    if (link) {
+      sources.push({ el: link, url: new URL(link.getAttribute('href'), SOURCE_URL).href });
+    } else {
+      errors.push(`CSS <link> matching ${pattern} not found`);
+    }
+  });
+  headStyles.filter((el) => el.tagName === 'STYLE').forEach((el) => sources.push({ el, url: SOURCE_URL }));
+  sources.sort((a, b) => headStyles.indexOf(a.el) - headStyles.indexOf(b.el));
+  process.stdout.write(
+    errors.some((e) => e.startsWith('CSS <link>')) ? `\x1b[33mnot found\x1b[0m\n` : `\x1b[32mdone\x1b[0m\n`,
+  );
+
+  const stylesheets = await Promise.all(
+    sources.map(async ({ el, url }) => {
+      if (el.tagName !== 'LINK') return rewriteCSSUrls(el.textContent, url);
+      const response = await safeFetch(url, `CSS ${new URL(url).pathname.split('/').pop()}`);
+      return rewriteCSSUrls(await response.text(), url);
+    }),
+  );
+  if (stylesheets.length > 0) {
+    css = await inlineFonts(stylesheets.join('\n'));
   }
 
   // --- Build the output ---
@@ -192,7 +269,11 @@ async function buildNavigation() {
   }
 }
 
-buildNavigation().catch((err) => {
-  process.stderr.write(`\x1b[31mBuild failed: ${err.message}\x1b[0m\n`);
-  process.exit(1);
-});
+if (require.main === module) {
+  buildNavigation().catch((err) => {
+    process.stderr.write(`\x1b[31mBuild failed: ${err.message}\x1b[0m\n`);
+    process.exit(1);
+  });
+}
+
+module.exports = { rewriteCSSUrls, inlineFonts, CSS_HREF_PATTERNS, NAV_SELECTOR, FOOTER_SELECTOR };
