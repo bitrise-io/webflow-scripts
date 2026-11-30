@@ -1,5 +1,13 @@
 import { cachedData, ensureLoader, addDataListener, cleanupFontsIfUnused } from './loader';
-import { processCSS, injectFontFaces, buildShadowCSS, applyStyles, sanitizeHTML, clearShadowRoot } from './css';
+import {
+  processCSS,
+  injectFontFaces,
+  buildShadowCSS,
+  applyStyles,
+  sanitizeHTML,
+  clearShadowRoot,
+  ROOT_CLASS,
+} from './css';
 
 /** All currently-connected <bitrise-footer> elements. */
 export const connectedInstances = new Set();
@@ -26,6 +34,7 @@ export function renderFooter(host, data) {
 
   if (data.html.footer) {
     const wrapper = document.createElement('div');
+    wrapper.className = ROOT_CLASS;
     wrapper.innerHTML = sanitizeHTML(data.html.footer);
     shadowRoot.appendChild(wrapper);
   }

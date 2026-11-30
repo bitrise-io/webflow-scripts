@@ -1,5 +1,13 @@
 import { cachedData, ensureLoader, addDataListener, cleanupFontsIfUnused } from './loader';
-import { processCSS, injectFontFaces, buildShadowCSS, applyStyles, sanitizeHTML, clearShadowRoot } from './css';
+import {
+  processCSS,
+  injectFontFaces,
+  buildShadowCSS,
+  applyStyles,
+  sanitizeHTML,
+  clearShadowRoot,
+  ROOT_CLASS,
+} from './css';
 import { bindNavBehaviour, bindSmartScroll } from './behaviour';
 
 /** All currently-connected <bitrise-navigation> elements. */
@@ -39,6 +47,7 @@ export function renderNavigation(host, data) {
   }
 
   const wrapper = document.createElement('div');
+  wrapper.className = ROOT_CLASS;
   wrapper.innerHTML = sanitizeHTML(data.html.nav);
   shadowRoot.appendChild(wrapper);
 

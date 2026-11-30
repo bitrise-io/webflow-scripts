@@ -1,3 +1,6 @@
+/** Class of the wrapper element that holds the extracted markup inside the shadow root. */
+export const ROOT_CLASS = 'bitrise-shadow-root';
+
 /**
  * Rewrite :root / body / html selectors to :host for shadow DOM use.
  * @param {string} text - CSS or HTML text.
@@ -20,10 +23,14 @@ export function processCSS(rawCSS) {
   // in design mode, so the :not() is always true and can be simplified.
   let css = rawCSS.replace(/html:not\(\.wf-design-mode\)/g, ':host');
 
-  // Remove body/html overflow:hidden rules triggered by the mobile menu.
+  // Remove body overflow:hidden rules triggered by the mobile menu.
   // In shadow DOM this clips the overlay; we handle scroll-lock via JS
   // on document.body instead.
-  css = css.replace(/body:has\([^)]*\.w-nav-button\.w--open[^)]*\)\s*\{[^}]*overflow:\s*hidden[^}]*\}/g, '');
+  css = css.replace(/body:has\([^)]*\.w--open[^)]*\)\s*\{[^}]*overflow:\s*hidden[^}]*\}/g, '');
+
+  // `body:has(<state>) <descendant>` rules (dropdown backdrop, link dimming) must keep working inside the shadow
+  // root, where :host:has() cannot see shadow content. Point them at the wrapper element that holds the markup.
+  css = css.replace(/(^|[},;\s])body:has\(/gm, `$1.${ROOT_CLASS}:has(`);
 
   css = rewriteGlobalSelectors(css);
 
@@ -50,7 +57,7 @@ export function injectFontFaces(fontFaces) {
 }
 
 /**
- * Wrap processed CSS with :host reset and optional nav override rules.
+ * Wrap processed CSS with a :host reset and the host's position rules.
  * @param {string} processedCSS
  * @param {'static'|'sticky'|'smart'|'footer'} positionMode
  * @returns {string}
@@ -68,51 +75,17 @@ export function buildShadowCSS(processedCSS, positionMode = 'sticky') {
     smart: `${stickyRules}\n      transition: transform 0.3s ease;`,
   };
 
-  const navOverrides =
-    positionMode !== 'footer'
-      ? `
-    .nav_main-flex-mobile,
-    .nav_main-flex-img {
-      z-index: 1;
-    }
-    .nav_main-content,
-    .nav_highlights-wrapper {
-      z-index: 2;
-    }
-    .w-dropdown-toggle[aria-expanded="true"] .nav_links_svg {
-      transform: rotate(-180deg);
-    }
-    /* Override Webflow shared CSS that hides the mobile menu via data-collapse.
-       Only show when JS has opened the menu (data-nav-menu-open attribute).
-       This keeps the menu hidden when closed so it doesn't take flex space. */
-    .w-nav-menu[data-nav-menu-open] {
-      display: block !important;
-    }
-    /* Neutralise the default Webflow .w--open button style that
-       overrides the custom hamburger design. */
-    .w-nav-button.w--open {
-      color: inherit;
-      background-color: transparent;
-    }
-    /* The extracted CSS sets overflow:hidden on :host when the mobile menu
-       is open, which clips the overlay. We handle scroll-lock via JS on
-       document.body, so override this to keep the overlay visible. */
-    :host:has(.nav_component .w-nav-button.w--open) {
-      overflow: visible !important;
-    }`
-      : '';
-
   return `
     :host {
       all: initial;
-      display: block;${positionRules[positionMode] || positionRules.sticky}
+      display: block;${positionRules[positionMode] ?? positionRules.sticky}
     }
     *, *::before, *::after {
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
       box-sizing: border-box;
     }
-    ${processedCSS}${navOverrides}
+    ${processedCSS}
   `;
 }
 
