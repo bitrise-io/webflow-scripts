@@ -15,3 +15,8 @@ DISCOURSE_API_USERNAME = "changelog-proxy"
 [[kv_namespaces]]
 binding = "CHANGELOG"
 id = "7581e3327b9f40b89276fc1bf7b2d66d"
+
+# bitrise.io pages through the bitrise-external-pages Worker (fetchOrigin in worker.js)
+[[services]]
+binding = "SITE"
+service = "bitrise-external-pages"

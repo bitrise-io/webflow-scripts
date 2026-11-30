@@ -1,4 +1,10 @@
 const ORIGIN_HOST = 'bitrise.io';
+
+// Pages of bitrise.io (the page templates, the 404 page, the paths passed on) come through the SITE service binding,
+// the bitrise-external-pages Worker, when it is set: it serves the pages it has and passes the rest to Webflow. A plain
+// fetch() to bitrise.io from a Worker goes to the origin (Webflow) and skips that Worker's routes.
+let site = null;
+const fetchOrigin = (url, init) => (site ? site.fetch(url, init) : fetch(url, init));
 const PRERENDERED_BASE_URL = 'https://storage.googleapis.com/web-cdn.bitrise.io/webflow-ssr';
 
 // Compact steplib data for the client-side list filters, published by the SSR job next to the pre-rendered pages.
@@ -136,6 +142,7 @@ const serveData = async (ctx) => {
 
 export default {
   async fetch(request, env, ctx) {
+    site = (env && env.SITE) || null;
     const urlObject = new URL(request.url);
     const canonical = new URL(request.url);
 
@@ -177,7 +184,7 @@ export default {
 
     canonical.pathname = canonical.pathname.replace(/\/$/, '');
 
-    const response = await fetch(urlObject);
+    const response = await fetchOrigin(urlObject);
     const data = await response.text();
     return new Response(
       data.replace(

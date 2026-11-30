@@ -1,4 +1,10 @@
 const ORIGIN_HOST = 'bitrise.io';
+
+// Pages of bitrise.io (the page templates, the 404 page, the paths passed on) come through the SITE service binding,
+// the bitrise-external-pages Worker, when it is set: it serves the pages it has and passes the rest to Webflow. A plain
+// fetch() to bitrise.io from a Worker goes to the origin (Webflow) and skips that Worker's routes.
+let site = null;
+const fetchOrigin = (url, init) => (site ? site.fetch(url, init) : fetch(url, init));
 const PRERENDERED_BASE_URL = 'https://storage.googleapis.com/web-cdn.bitrise.io/webflow-ssr';
 const PAGE_MAX_AGE_SECONDS = 300;
 
@@ -40,7 +46,7 @@ const setCorsHeaders = (response) => {
 
 // The generic bitrise.io 404 page, served with a real 404 status.
 const notFoundResponse = async () => {
-  const response = await fetch(`https://${ORIGIN_HOST}/404`);
+  const response = await fetchOrigin(`https://${ORIGIN_HOST}/404`);
   return new Response(response.body, {
     status: 404,
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -133,7 +139,7 @@ const serveTemplate = async (urlObject, templatePath) => {
   canonical.search = '';
   canonical.pathname = canonical.pathname.replace(/\/$/, '');
 
-  const response = await fetch(templateUrl);
+  const response = await fetchOrigin(templateUrl);
   const data = await response.text();
   return new Response(
     data.replace(
@@ -150,6 +156,7 @@ const serveTemplate = async (urlObject, templatePath) => {
 
 export default {
   async fetch(request, env, ctx) {
+    site = (env && env.SITE) || null;
     const urlObject = new URL(request.url);
 
     if (urlObject.pathname === DATA_PATH) {
@@ -162,7 +169,7 @@ export default {
     if (!route || urlObject.searchParams.has('template')) {
       urlObject.hostname = ORIGIN_HOST;
       urlObject.searchParams.delete('template');
-      return fetch(urlObject);
+      return fetchOrigin(urlObject);
     }
 
     if (route.redirectTo) {

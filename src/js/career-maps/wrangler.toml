@@ -8,3 +8,8 @@ preview_urls = false
 routes = [
   { pattern = "bitrise.io/careers/maps*", zone_name = "bitrise.io" },
 ]
+
+# bitrise.io pages through the bitrise-external-pages Worker (fetchOrigin in worker.js)
+[[services]]
+binding = "SITE"
+service = "bitrise-external-pages"

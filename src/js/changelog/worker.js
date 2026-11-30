@@ -8,6 +8,12 @@ import { ALL_TAGS, buildTopicPage, parseTopicPath, renderDescriptionMeta, render
 const ORIGIN_HOST = 'bitrise.io';
 const CDN_HOST = 'web-cdn.bitrise.io';
 
+// Pages of bitrise.io (the page templates, the 404 page, the paths passed on) come through the SITE service binding,
+// the bitrise-external-pages Worker, when it is set: it serves the pages it has and passes the rest to Webflow. A plain
+// fetch() to bitrise.io from a Worker goes to the origin (Webflow) and skips that Worker's routes.
+let site = null;
+const fetchOrigin = (url, init) => (site ? site.fetch(url, init) : fetch(url, init));
+
 // Browsers and the edge may keep a rendered topic for a few minutes.
 const TOPIC_MAX_AGE_SECONDS = 300;
 const UPSTREAM_CACHE_TTL_SECONDS = 300;
@@ -50,7 +56,7 @@ const errorResponse = (status, text) => new Response(text, { status, headers: { 
 const notFoundResponse = async (reason) => {
   let body = 'Not found';
   try {
-    body = (await fetchWithTimeout(`https://${ORIGIN_HOST}/404`)).body;
+    body = (await fetchWithTimeout(`https://${ORIGIN_HOST}/404`, {}, undefined, fetchOrigin)).body;
   } catch (error) {
     // the generic page is unavailable; a plain 404 is still correct
   }
@@ -63,7 +69,7 @@ const notFoundResponse = async (reason) => {
 // The page template from the origin; null when it cannot be loaded in time.
 const fetchTemplate = async (url) => {
   try {
-    return await fetchWithTimeout(url);
+    return await fetchWithTimeout(url, {}, undefined, fetchOrigin);
   } catch (error) {
     console.log('template fetch failed', String(error)); // eslint-disable-line no-console
     return null;
@@ -218,6 +224,7 @@ const handleTopic = async (urlObject, env, ctx) => {
 
 export default {
   async fetch(request, env, ctx) {
+    site = (env && env.SITE) || null;
     const urlObject = new URL(request.url);
 
     if (urlObject.pathname.match(/^\/changelog-proxy$/)) {
@@ -253,6 +260,6 @@ export default {
     }
 
     urlObject.hostname = ORIGIN_HOST;
-    return fetch(urlObject);
+    return fetchOrigin(urlObject);
   },
 };

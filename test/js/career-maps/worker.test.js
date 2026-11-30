@@ -137,3 +137,36 @@ describe('data.json', () => {
     expect(await (await request('/careers/maps/data.json')).json()).toEqual([{ name: 'full' }]);
   });
 });
+
+describe('with the SITE service binding', () => {
+  const site = {
+    fetch: vi.fn(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url === 'https://bitrise.io/404') return html('site not found page');
+      return html('<link href="https://bitrise.io/careers/maps/team" rel="canonical">site template');
+    }),
+  };
+  const viaSite = async (path) =>
+    (await loadWorker()).fetch(new Request(`https://bitrise.io${path}`), { SITE: site }, ctx);
+  const originCalls = () =>
+    mockFetch.mock.calls.filter(([input]) => String(input.url || input).startsWith('https://bitrise.io/'));
+
+  beforeEach(() => site.fetch.mockClear());
+
+  it('fetches the templates and the 404 page of bitrise.io through it', async () => {
+    expect(await (await viaSite('/careers/maps/engineering/software-engineer/p3')).text()).toBe(
+      '<link href="https://bitrise.io/careers/maps/engineering/software-engineer/p3" rel="canonical">site template',
+    );
+    expect(await (await viaSite('/careers/maps/team?template=true')).text()).toContain('site template');
+    const missing = await viaSite('/careers/maps/engineering/software-engineer/x/y');
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toBe('site not found page');
+    expect(String(site.fetch.mock.calls[1][0])).toBe('https://bitrise.io/careers/maps/team');
+    expect(originCalls()).toEqual([]);
+  });
+
+  it('still reads the pre-rendered pages from the bucket', async () => {
+    expect(await (await viaSite('/careers/maps/engineering/software-engineer/p2')).text()).toBe('prerendered p2');
+    expect(site.fetch).not.toHaveBeenCalled();
+  });
+});
