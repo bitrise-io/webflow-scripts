@@ -1,7 +1,9 @@
 const { exec } = require('child_process');
 
+// The server each domain's certificate is checked on. bitrise.io is served by Cloudflare Workers (the external-pages
+// Worker and the ones in this repository), so its certificate is Cloudflare's edge certificate, not Webflow's.
 const dnsConfig = {
-  'bitrise.io': 'cdn.webflow.com',
+  'bitrise.io': 'bitrise.io',
   'docs.bitrise.io': 'bitrise-io.github.io',
 };
 

@@ -170,23 +170,6 @@ workflows:
     meta:
       bitrise.io:
         stack: ubuntu-latest-stable
-  deploy_home_redirect_worker:
-    description: Deploy the home redirect Cloudflare Worker.
-    summary: Deploy the home redirect worker when its code or config changes on main.
-    steps:
-    - bundle::Setup_environment: {}
-    - bundle::Step_bundle:
-        title: Deploy Cloudflare Worker
-        inputs:
-        - WORKER_NAME: home-redirect
-    triggers:
-      push:
-      - changed_files:
-          regex: src/js/home-redirect/(worker\.js|wrangler\.toml)
-        branch: main
-    meta:
-      bitrise.io:
-        stack: ubuntu-latest-stable
   deploy_sitemap_worker:
     description: Deploy the sitemap proxy Cloudflare Worker.
     summary: Deploy the sitemap worker when its code or config changes on main.
