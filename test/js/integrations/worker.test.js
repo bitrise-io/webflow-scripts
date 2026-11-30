@@ -55,3 +55,27 @@ describe('pre-rendered step pages', () => {
     expect(await get(await loadWorker(), '/integrations/steps/old-step')).toBe('prerendered old-step');
   });
 });
+
+describe('with the SITE service binding', () => {
+  const site = {
+    fetch: vi.fn(async () => html('<link href="https://bitrise.io/integrations/step" rel="canonical">site template')),
+  };
+  const viaSite = async (path) =>
+    (await (await loadWorker()).fetch(new Request(`https://bitrise.io${path}`), { SITE: site }, ctx)).text();
+
+  beforeEach(() => site.fetch.mockClear());
+
+  it('fetches the template through it, not from the origin', async () => {
+    const body = await viaSite('/integrations/steps/old-step');
+    expect(body).toBe('<link href="https://bitrise.io/integrations/steps/old-step" rel="canonical">site template');
+    expect(String(site.fetch.mock.calls[0][0])).toBe('https://bitrise.io/integrations/step');
+    expect(mockFetch.mock.calls.some(([input]) => String(input.url || input).startsWith('https://bitrise.io/'))).toBe(
+      false,
+    );
+  });
+
+  it('still serves the pre-rendered pages from the bucket', async () => {
+    expect(await viaSite('/integrations/steps/current-step')).toBe('prerendered current-step');
+    expect(site.fetch).not.toHaveBeenCalled();
+  });
+});

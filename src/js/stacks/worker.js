@@ -6,6 +6,12 @@ import { renderOverview } from './renderOverview';
 
 const ORIGIN_HOST = 'bitrise.io';
 
+// Pages of bitrise.io (the page templates, the 404 page, the paths passed on) come through the SITE service binding,
+// the bitrise-external-pages Worker, when it is set: it serves the pages it has and passes the rest to Webflow. A plain
+// fetch() to bitrise.io from a Worker goes to the origin (Webflow) and skips that Worker's routes.
+let site = null;
+const fetchOrigin = (url, init) => (site ? site.fetch(url, init) : fetch(url, init));
+
 // The page content lives in the HTML now, so browsers and the edge must not hold on to it for long.
 const PAGE_MAX_AGE_SECONDS = 300;
 const UPSTREAM_CACHE_TTL_SECONDS = 300;
@@ -18,7 +24,7 @@ const setCorsHeaders = (response) => {
 
 // The generic bitrise.io 404 page, served with a real 404 status.
 const notFoundResponse = async () => {
-  const response = await fetch(`https://${ORIGIN_HOST}/404`);
+  const response = await fetchOrigin(`https://${ORIGIN_HOST}/404`);
   return new Response(response.body, {
     status: 404,
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -118,7 +124,8 @@ const renderOverviewPage = (templateResponse, indexJson) => {
 };
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
+    site = (env && env.SITE) || null;
     const urlObject = new URL(request.url);
 
     if (urlObject.pathname.match(/^\/stacks-proxy$/)) {
@@ -165,7 +172,7 @@ export default {
       urlObject.pathname = '/stacks/subpage';
 
       const [response, pageData, indexJson] = await Promise.all([
-        fetch(urlObject),
+        fetchOrigin(urlObject),
         pageType ? fetchStacksJson(`${pagePath}/index.json`) : null,
         pageType && needsRemovalDate(pageType) ? fetchStacksJson('index.json') : null,
       ]);
@@ -190,12 +197,12 @@ export default {
 
     if (urlObject.pathname.match(/\/stacks$|stacks\/(.*)/)) {
       urlObject.pathname = '/stacks';
-      const [response, indexJson] = await Promise.all([fetch(urlObject), fetchStacksJson('index.json')]);
+      const [response, indexJson] = await Promise.all([fetchOrigin(urlObject), fetchStacksJson('index.json')]);
       const isHtml = (response.headers.get('Content-Type') || '').includes('text/html');
       if (response.ok && isHtml && indexJson) return renderOverviewPage(response, indexJson);
       return response;
     }
 
-    return await fetch(urlObject);
+    return await fetchOrigin(urlObject);
   },
 };
