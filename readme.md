@@ -43,18 +43,12 @@ After cloning, install dependencies
 npm install
 ```
 
-and start local proxy server with *Webflow staging (default)*
+and start local proxy server (templates are always fetched from https://bitrise.io)
 
 ```sh
 npm run dev
 ```
 
-or with *Webflow production*
-
-```sh
-npm run dev -- bitrise.io
-```
-
-The server will proxy paths from staging or prod and replace already embedded scripts in the page with the local one.
+The server will proxy paths from bitrise.io and replace already embedded scripts in the page with the local one.
 
 The server automatically builds bundles with webpack and - if the script entry points are [HMR enabled](https://webpack.js.org/api/hot-module-replacement) - replaces them on change.

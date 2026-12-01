@@ -31,6 +31,7 @@
   },
   "scripts": {
     "dev": "node ./index.js",
+    "dev:stacks": "node ./scripts/dev-worker.js stacks",
     "build": "node ./build.js",
     "build:ssr": "node ./build-ssr.js",
     "build_changelog": "node ./src/js/changelog/build.js",
