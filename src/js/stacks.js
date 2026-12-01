@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it';
+import temurinLogoUrl from '../images/temurin-logo.webp';
 import { detectTopicFromUrl, fancyConsoleLog, setMetaContent } from './shared/common';
 
 import StacksService from './stacks/StacksService';
@@ -15,6 +16,11 @@ import {
 import { setDocumentContext } from './shared/context';
 import { buildPage, needsRemovalDate } from './stacks/render';
 import { renderOverview } from './stacks/renderOverview';
+import { readStatusScript } from './stacks/releaseStatus';
+import { NODE_TOOLS_PAGE_PATH, renderNodeToolsTables } from './stacks/renderNodeTools';
+import { GO_TOOLS_PAGE_PATH, renderGoToolsTables } from './stacks/renderGoTools';
+import { RUBY_TOOLS_PAGE_PATH, renderRubyToolsTables } from './stacks/renderRubyTools';
+import { JAVA_TOOLS_PAGE_PATH, renderJavaToolsTables } from './stacks/renderJavaTools';
 
 setDocumentContext(document, document.location.hostname);
 
@@ -61,6 +67,52 @@ const postprocessContent = () => {
       blockquote.innerHTML = `<div>${MarkdownIt().renderInline(innerHtml)}</div>`;
     }
   });
+};
+
+// The tool overviews (Node.js, Java) are served as a plain table; show it as one table per platform with a column per version,
+// with Simplified / Full tabs to switch back to the original table.
+const upgradeToolTable = (renderTables) => {
+  const table = document.querySelector('#stacks-content table');
+  if (!table) return;
+  const tables = renderTables(table.outerHTML);
+  if (!tables) return;
+
+  const views = [
+    ['matrix', 'Simplified'],
+    ['raw', 'Full'],
+  ];
+  table.insertAdjacentHTML(
+    'beforebegin',
+    `<div class="tool-view-toggle" role="tablist" aria-label="Table view">${views
+      .map(([view, label]) => `<button type="button" role="tab" data-view="${view}">${label}</button>`)
+      .join('')}</div><div class="tool-matrix">${tables}</div>`,
+  );
+  const matrix = table.previousElementSibling;
+  const toggle = matrix.previousElementSibling;
+  const show = (view) => {
+    matrix.style.display = view === 'matrix' ? '' : 'none';
+    table.style.display = view === 'raw' ? '' : 'none';
+    toggle.querySelectorAll('button').forEach((button) => {
+      button.setAttribute('aria-selected', String(button.dataset.view === view));
+    });
+  };
+  toggle.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-view]');
+    if (button) show(button.dataset.view);
+  });
+  // The switch above a table between views of it (Java: Standard / Temurin).
+  matrix.addEventListener('click', (event) => {
+    const button = event.target.closest('.tool-variant-switch button[data-variant]');
+    if (!button) return;
+    const container = button.closest('.tool-variants');
+    container.querySelectorAll('.tool-variant-switch button').forEach((other) => {
+      other.setAttribute('aria-pressed', String(other === button));
+    });
+    container.querySelectorAll('.tool-variant').forEach((variant) => {
+      variant.hidden = variant.dataset.variant !== button.dataset.variant;
+    });
+  });
+  show('matrix');
 };
 
 (async () => {
@@ -166,6 +218,12 @@ const postprocessContent = () => {
       contentElement.innerHTML = view.contentHtml;
     }
     postprocessContent();
+    // The release phases (LTS, EOL, ...) of the Node.js, Java, Ruby and Go versions are embedded by the worker; without them the headings stay plain.
+    if (pagePath === NODE_TOOLS_PAGE_PATH) upgradeToolTable((html) => renderNodeToolsTables(html, readStatusScript()));
+    if (pagePath === GO_TOOLS_PAGE_PATH) upgradeToolTable((html) => renderGoToolsTables(html, readStatusScript()));
+    if (pagePath === RUBY_TOOLS_PAGE_PATH) upgradeToolTable((html) => renderRubyToolsTables(html, readStatusScript()));
+    if (pagePath === JAVA_TOOLS_PAGE_PATH)
+      upgradeToolTable((html) => renderJavaToolsTables(html, temurinLogoUrl, readStatusScript()));
   } else {
     window.location.href = '/stacks';
   }

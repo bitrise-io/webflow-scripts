@@ -3,6 +3,16 @@ import { STACKS_API_BASE } from './config';
 import StacksService from './StacksService';
 import { PAGE_TYPES, buildPage, detailPageType, needsRemovalDate } from './render';
 import { renderOverview } from './renderOverview';
+import { renderStatusScript } from './releaseStatus';
+import {
+  ADOPTIUM_SUPPORT_URL,
+  JAVA_TOOLS_PAGE_PATH,
+  ORACLE_ROADMAP_URL,
+  parseJavaReleaseStatuses,
+} from './renderJavaTools';
+import { NODE_RELEASES_URL, NODE_TOOLS_PAGE_PATH, parseNodeReleaseStatuses } from './renderNodeTools';
+import { GO_RELEASES_URL, GO_TOOLS_PAGE_PATH, parseGoReleaseStatuses } from './renderGoTools';
+import { RUBY_BRANCHES_URL, RUBY_TOOLS_PAGE_PATH, parseRubyReleaseStatuses } from './renderRubyTools';
 
 const ORIGIN_HOST = 'bitrise.io';
 
@@ -40,6 +50,39 @@ const fetchStacksJson = async (path) => {
   } catch (error) {
     return null;
   }
+};
+
+const fetchUpstreamText = async (url) => {
+  try {
+    const response = await fetch(url, { cf: { cacheTtl: UPSTREAM_CACHE_TTL_SECONDS, cacheEverything: true } });
+    return response.ok ? await response.text() : null;
+  } catch (error) {
+    return null;
+  }
+};
+
+// The release phases of the versions listed on the Node.js, Java, Ruby and Go overview pages, for the badges in their column
+// headings. Without them the pages just have no badges.
+const releaseStatusesOf = {
+  [NODE_TOOLS_PAGE_PATH]: async () => {
+    const html = await fetchUpstreamText(NODE_RELEASES_URL);
+    return html && parseNodeReleaseStatuses(html);
+  },
+  [GO_TOOLS_PAGE_PATH]: async () => {
+    const html = await fetchUpstreamText(GO_RELEASES_URL);
+    return html && parseGoReleaseStatuses(html);
+  },
+  [RUBY_TOOLS_PAGE_PATH]: async () => {
+    const html = await fetchUpstreamText(RUBY_BRANCHES_URL);
+    return html && parseRubyReleaseStatuses(html);
+  },
+  [JAVA_TOOLS_PAGE_PATH]: async () => {
+    const [adoptium, oracle] = await Promise.all([
+      fetchUpstreamText(ADOPTIUM_SUPPORT_URL),
+      fetchUpstreamText(ORACLE_ROADMAP_URL),
+    ]);
+    return adoptium && parseJavaReleaseStatuses(adoptium, oracle);
+  },
 };
 
 const setAttr = (name, value) => ({
@@ -123,7 +166,7 @@ const renderOverviewPage = (templateResponse, indexJson) => {
   return response;
 };
 
-export default {
+const handleRequest = {
   async fetch(request, env) {
     site = (env && env.SITE) || null;
     const urlObject = new URL(request.url);
@@ -133,6 +176,9 @@ export default {
     }
 
     urlObject.hostname = ORIGIN_HOST;
+    // Already true in production; keeps `wrangler dev` (http://localhost:<port>) from fetching a bogus origin URL.
+    urlObject.protocol = 'https:';
+    urlObject.port = '';
 
     const rssMatch = urlObject.pathname.match(/^\/stacks\/(.*index\.xml)/);
     if (rssMatch) {
@@ -181,7 +227,12 @@ export default {
         // A detail page whose data cannot be fetched (unknown page, GitHub Pages down) is a 404.
         const isHtml = (response.headers.get('Content-Type') || '').includes('text/html');
         if (!pageData || !response.ok || !isHtml) return notFoundResponse();
-        return renderDetailPage(response, buildPage(pagePath, pageData, indexJson));
+        const view = buildPage(pagePath, pageData, indexJson);
+        if (releaseStatusesOf[pagePath]) {
+          const statuses = await releaseStatusesOf[pagePath]();
+          if (statuses && Object.keys(statuses).length > 0) view.contentHtml += renderStatusScript(statuses);
+        }
+        return renderDetailPage(response, view);
       }
 
       const data = (await response.text()).replace(
@@ -204,5 +255,28 @@ export default {
     }
 
     return await fetchOrigin(urlObject);
+  },
+};
+
+// `npm run dev:stacks`: the pages still load the stacks script from production, so point the script tag at the local
+// build. (wrangler dev reports the route's host in request.url, so the local origin comes from the environment.)
+const pointScriptsAtLocalBuild = (localOrigin, response) =>
+  new HTMLRewriter()
+    .on('script[src^="https://webflow-scripts.bitrise.io/"]', {
+      element: (element) =>
+        element.setAttribute(
+          'src',
+          element.getAttribute('src').replace('https://webflow-scripts.bitrise.io', localOrigin),
+        ),
+    })
+    .transform(response);
+
+export default {
+  async fetch(request, env, ctx) {
+    const response = await handleRequest.fetch(request, env, ctx);
+    if (env && env.LOCAL_SCRIPTS_ORIGIN && (response.headers.get('Content-Type') || '').includes('text/html')) {
+      return pointScriptsAtLocalBuild(env.LOCAL_SCRIPTS_ORIGIN, response);
+    }
+    return response;
   },
 };

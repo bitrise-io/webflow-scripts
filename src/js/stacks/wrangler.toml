@@ -12,3 +12,11 @@ routes = [
 [[services]]
 binding = "SITE"
 service = "bitrise-external-pages"
+
+# Local development only (`npm run dev:stacks`): no SITE service binding, so the pages are fetched from bitrise.io, and
+# the page's script tag points at the local webpack build, which is served from dist/.
+[env.dev]
+vars = { LOCAL_SCRIPTS_ORIGIN = "http://localhost:8787" }
+
+[env.dev.assets]
+directory = "../../../dist"

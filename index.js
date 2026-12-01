@@ -11,7 +11,7 @@ const webpackConfig = require('./webpack.config.js');
 const hostname = '127.0.0.1';
 const port = 3000;
 
-const webflowDomain = process.argv[2] || 'test-e93bfd.webflow.io';
+const originDomain = 'bitrise.io';
 
 const workers = [];
 const importedWorkers = {};
@@ -24,7 +24,7 @@ const importedWorkers = {};
 async function importWorker(workerName, workerPath) {
   const workerContent = (await fs.promises.readFile(workerPath, 'utf8'))
     .toString()
-    .replaceAll("ORIGIN_HOST = 'bitrise.io'", `ORIGIN_HOST = '${webflowDomain}'`)
+    .replaceAll("ORIGIN_HOST = 'bitrise.io'", `ORIGIN_HOST = '${originDomain}'`)
     .replaceAll(
       "PRERENDERED_BASE_URL = 'https://storage.googleapis.com/web-cdn.bitrise.io/webflow-ssr'",
       `PRERENDERED_BASE_URL = 'http://${hostname}:${port}'`,
@@ -137,7 +137,7 @@ async function getWorker(urlObject) {
     handler: {
       async fetch(request) {
         const url = new URL(request.url);
-        url.hostname = webflowDomain;
+        url.hostname = originDomain;
         return fetch(url);
       },
     },
@@ -189,7 +189,6 @@ app.get(/\/.*/, async (req, res) => {
     if (extname === '.html') {
       res.setHeader('Content-Type', 'text/html');
       let body = content.toString();
-      body = body.replace("document.location.host === 'test-e93bfd.webflow.io'", 'true');
       body = body.replace('https://webflow-scripts.bitrise.io/', '/');
       res.end(body);
       return;
@@ -205,7 +204,7 @@ app.get(/\/.*/, async (req, res) => {
     process.stdout.write(`[info] Using request handler ${requestHandler.name} (${requestHandler.type})\n`);
 
     const workerUrl = new URL(urlObject.href);
-    workerUrl.hostname = webflowDomain;
+    workerUrl.hostname = originDomain;
     workerUrl.protocol = 'https:';
     workerUrl.port = '';
 
@@ -227,12 +226,11 @@ app.get(/\/.*/, async (req, res) => {
         if (responseContentType) res.setHeader('Content-Type', response.headers.get('Content-Type'));
         const responseLocation = response.headers.get('Location');
         if (responseLocation)
-          res.setHeader('Location', responseLocation.replace(`https://${webflowDomain}`, `http://${hostname}:${port}`));
+          res.setHeader('Location', responseLocation.replace(`https://${originDomain}`, `http://${hostname}:${port}`));
 
         process.stdout.write(`[info] Serving ${urlObject.href} with status ${res.statusCode}\n`);
 
         let text = (await response.text())
-          .replace("document.location.host === 'test-e93bfd.webflow.io'", 'true')
           .replace('https://webflow-scripts.bitrise.io/', '/');
 
         // testing the 404 page
@@ -263,5 +261,5 @@ app.get(/\/.*/, async (req, res) => {
 });
 
 app.listen(port, hostname, () => {
-  process.stdout.write(`Local dev proxy started: https://${webflowDomain}/ -> http://${hostname}:${port}/\n`);
+  process.stdout.write(`Local dev proxy started: https://${originDomain}/ -> http://${hostname}:${port}/\n`);
 });
