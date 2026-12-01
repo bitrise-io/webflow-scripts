@@ -1,6 +1,6 @@
 // Shared by the nicer renderings of the tool overview pages (tools/node.js, tools/java). Those pages are served as a
 // generated table of stack ID / default / installed versions + aliases; the browser script swaps it for one table per
-// platform (Xcode, Linux) in the style of the stacks overview, with a column per major version, the installed version in
+// platform (macOS, Linux) in the style of the stacks overview, with a column per major version, the installed version in
 // each cell and the default highlighted. Pure text; styles live in css/stacks.css.
 import { escapeHtml } from '../shared/format';
 
@@ -73,7 +73,7 @@ const compareLinux = (a, b) => b.id.localeCompare(a.id, undefined, { numeric: tr
  * @typedef {{ defaultMajor: string | null, cells: Record<string, ToolCell> }} ToolStackView
  * One row of the matrix. `alternatives` holds the other views of the row (see `xcodeVariants`).
  * @typedef {ToolStackView & { id: string, alternatives?: Record<string, ToolStackView> }} ToolStack
- * A switch above the Xcode table between views of it.
+ * A switch above the macOS table between views of it.
  * @typedef {{ key: string, labelHtml: string, title?: string }} ToolVariant
  */
 
@@ -114,7 +114,7 @@ const renderVariantSwitch = (variants) =>
     .join('')}</div>`;
 
 /**
- * Renders the Xcode and Linux tables of a tool overview.
+ * Renders the macOS and Linux tables of a tool overview.
  * @param {ToolStack[]} stacks
  * @param {{
  *  legendHtml: string;
@@ -135,7 +135,7 @@ export const renderToolMatrix = (
 
   const table = (list) => renderTable(list, headerHtmlOf, columnWidth);
   const xcodeSection = () => {
-    if (xcodeVariants.length < 2) return `<h3 class="stacks-heading-h3">Xcode</h3>${table(xcode)}`;
+    if (xcodeVariants.length < 2) return `<h3 class="stacks-heading-h3">macOS</h3>${table(xcode)}`;
     const views = xcodeVariants.map(({ key }, index) => {
       const list = xcode
         .map((stack) => (index === 0 ? stack : stack.alternatives && { id: stack.id, ...stack.alternatives[key] }))
@@ -143,7 +143,7 @@ export const renderToolMatrix = (
       return `<div class="tool-variant" data-variant="${key}"${index === 0 ? '' : ' hidden'}>${table(list)}</div>`;
     });
     // the switch sits in the line of the heading, on the right
-    return `<div class="tool-variants"><div class="tool-section-header"><h3 class="stacks-heading-h3">Xcode</h3>${renderVariantSwitch(xcodeVariants)}</div>${views.join('')}</div>`;
+    return `<div class="tool-variants"><div class="tool-section-header"><h3 class="stacks-heading-h3">macOS</h3>${renderVariantSwitch(xcodeVariants)}</div>${views.join('')}</div>`;
   };
 
   return `<p class="tool-legend">${legendHtml}</p>${xcode.length ? xcodeSection() : ''}${
