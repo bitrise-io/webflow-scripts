@@ -31,7 +31,7 @@ describe('renderNodeToolsTables', () => {
   const html = renderNodeToolsTables(content);
 
   it('renders separate Xcode and Linux tables, newest Xcode first', () => {
-    expect(html).toContain('>Xcode</h3>');
+    expect(html).toContain('>macOS</h3>');
     expect(html).toContain('>Linux</h3>');
     expect(html.indexOf('osx-xcode-27.0.x')).toBeLessThan(html.indexOf('osx-xcode-26.0.x'));
     expect(html.indexOf('osx-xcode-26.0.x')).toBeLessThan(html.indexOf('ubuntu-noble'));

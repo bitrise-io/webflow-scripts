@@ -48,10 +48,10 @@ describe('renderJavaToolsTables', () => {
     expect(html).not.toContain('tool-flag');
   });
 
-  it('has a Standard / Temurin switch above the Xcode table only', () => {
+  it('has a Standard / Temurin switch above the macOS table only', () => {
     expect(html.match(/class="tool-variant-switch"/g)).toHaveLength(1);
     expect(html).toMatch(
-      /<div class="tool-section-header"><h3 class="stacks-heading-h3">Xcode<\/h3><div class="tool-variant-switch"/,
+      /<div class="tool-section-header"><h3 class="stacks-heading-h3">macOS<\/h3><div class="tool-variant-switch"/,
     );
     expect(html.indexOf('tool-variant-switch')).toBeLessThan(html.indexOf('>Linux</h3>'));
     expect(html).toContain('<img src="/images/temurin-logo.webp" alt="" class="tool-variant-logo" />Temurin');
