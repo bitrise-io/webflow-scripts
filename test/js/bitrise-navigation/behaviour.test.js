@@ -93,6 +93,32 @@ describe('bindNavBehaviour', () => {
       expect(panel('Solutions').classList.contains('is-switching')).toBe(true);
     });
 
+    it('slides the old panel out and the new one in when switching on desktop, then clears the state', () => {
+      vi.stubGlobal('matchMedia', (query) => ({
+        matches: !query.includes('prefers-reduced-motion'),
+        media: query,
+        addEventListener() {},
+        removeEventListener() {},
+      }));
+      mount();
+      toggle('Platform').click();
+      toggle('Solutions').click();
+      expect(panel('Platform').classList.contains('is-leaving')).toBe(true);
+      expect(panel('Platform').dataset.to).toBe('left');
+      expect(panel('Solutions').dataset.from).toBe('right');
+      vi.advanceTimersByTime(500);
+      expect(panel('Platform').classList.contains('is-leaving')).toBe(false);
+    });
+
+    it('skips the slide animation when reduced motion is preferred', () => {
+      setViewport(true); // matches every query, including prefers-reduced-motion
+      mount();
+      toggle('Platform').click();
+      toggle('Solutions').click();
+      expect(panel('Platform').classList.contains('is-leaving')).toBe(false);
+      expect(panel('Solutions').dataset.from).toBeUndefined();
+    });
+
     it('closes after the configured delay when the mouse leaves on desktop', () => {
       setViewport(true);
       mount();

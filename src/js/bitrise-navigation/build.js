@@ -13,6 +13,9 @@ const VERSION = 'v3';
 const NAV_SELECTOR = '.nav_component';
 const FOOTER_SELECTOR = 'footer.footer_wrap';
 const CSS_HREF_PATTERNS = [/\/wf\/css\/[^?#]*\.shared\.[^?#]*\.css/, /\/_astro\/webflow-css\.[^?#]*\.css/];
+// Webflow's shared stylesheet used to be a <link>; the homepage now inlines it as <style data-webflow-css="...">.
+// Either form satisfies the first pattern.
+const WEBFLOW_INLINE_STYLE_SELECTOR = 'style[data-webflow-css]';
 const TARGET_ORIGIN = 'https://bitrise.io';
 // The site serves its fonts without CORS headers, so a page on any other origin (docs, app, support) cannot load
 // them by URL. The upright faces of the families the navigation and footer actually use are embedded in the CSS as
@@ -216,7 +219,12 @@ async function buildNavigation() {
   CSS_HREF_PATTERNS.forEach((pattern) => {
     const link = headStyles.find((el) => el.tagName === 'LINK' && pattern.test(el.getAttribute('href')));
     if (link) {
-      sources.push({ el: link, url: new URL(link.getAttribute('href'), SOURCE_URL).href });
+      sources.push({
+        el: link,
+        url: new URL(link.getAttribute('href'), SOURCE_URL).href,
+      });
+    } else if (pattern === CSS_HREF_PATTERNS[0] && document.head.querySelector(WEBFLOW_INLINE_STYLE_SELECTOR)) {
+      // Inlined: picked up below with the other head <style> blocks.
     } else {
       errors.push(`CSS <link> matching ${pattern} not found`);
     }
@@ -276,4 +284,10 @@ if (require.main === module) {
   });
 }
 
-module.exports = { rewriteCSSUrls, inlineFonts, CSS_HREF_PATTERNS, NAV_SELECTOR, FOOTER_SELECTOR };
+module.exports = {
+  rewriteCSSUrls,
+  inlineFonts,
+  CSS_HREF_PATTERNS,
+  NAV_SELECTOR,
+  FOOTER_SELECTOR,
+};

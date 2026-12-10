@@ -48,6 +48,68 @@ function bindDropdowns(root) {
   const mql = window.matchMedia(DESKTOP_MQ);
   const closeTimers = new Map();
 
+  const leaveTimers = new Map();
+
+  /**
+   * Switch animation timing, from the same custom properties the site's CSS uses (defined on :root, i.e. the host).
+   * @returns {{ duration: number, easing: string }}
+   */
+  function switchTiming() {
+    const style = getComputedStyle(root.host);
+    const raw = style.getPropertyValue('--nav--switch-duration').trim();
+    const duration = parseFloat(raw) * (/\ds$/.test(raw) ? 1000 : 1);
+    return {
+      duration: duration > 0 ? duration : 420,
+      easing: style.getPropertyValue('--nav--switch-ease').trim() || 'ease-out',
+    };
+  }
+
+  const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const content = (dropdown) => parts(dropdown).panel?.querySelector('.navdropdown_mega-wrapper');
+
+  /** @param {Element} dropdown */
+  function clearLeaving(dropdown) {
+    clearTimeout(leaveTimers.get(dropdown));
+    parts(dropdown).panel?.classList.remove('is-leaving');
+  }
+
+  /**
+   * Slide the panel that is being left out in `direction` while the new one slides in.
+   * @param {Element} dropdown
+   * @param {'left'|'right'} direction
+   */
+  function startLeaving(dropdown, direction) {
+    const { panel } = parts(dropdown);
+    if (!panel) return;
+    clearLeaving(dropdown);
+    panel.getBoundingClientRect(); // force a reflow to restart the transition
+    panel.dataset.to = direction;
+    panel.classList.add('is-leaving');
+    leaveTimers.set(
+      dropdown,
+      window.setTimeout(() => clearLeaving(dropdown), switchTiming().duration),
+    );
+  }
+
+  /**
+   * Animate the content box from the previous dropdown's height to this one's.
+   * @param {Element|null|undefined} box
+   * @param {number} fromHeight
+   */
+  function morphHeight(box, fromHeight) {
+    if (!box || !box.animate) return;
+    box.getAnimations().forEach((a) => a.cancel());
+    const toHeight = box.getBoundingClientRect().height;
+    if (Math.abs(toHeight - fromHeight) < 1) return;
+    box.classList.add('is-morphing');
+    const animation = box.animate({ height: [`${fromHeight}px`, `${toHeight}px`] }, switchTiming());
+    const done = () => {
+      if (!box.getAnimations().length) box.classList.remove('is-morphing');
+    };
+    animation.onfinish = done;
+    animation.oncancel = done;
+  }
+
   /**
    * @param {Element} dropdown
    * @param {boolean} isOpening
@@ -62,6 +124,7 @@ function bindDropdowns(root) {
     } else {
       panel.classList.remove('is-switching');
     }
+    if (isOpening) clearLeaving(dropdown);
     toggle.setAttribute('aria-expanded', String(isOpening));
     toggle.classList.toggle('w--open', isOpening);
     panel.classList.toggle('w--open', isOpening);
@@ -71,9 +134,17 @@ function bindDropdowns(root) {
   function open(dropdown) {
     clearTimeout(closeTimers.get(dropdown));
     if (isOpen(dropdown)) return;
-    const another = dropdowns.some((d) => d !== dropdown && isOpen(d));
+    const previous = dropdowns.find((d) => d !== dropdown && isOpen(d));
+    const animate = !!previous && mql.matches && !reducedMotion();
+    const fromHeight = animate ? content(previous)?.getBoundingClientRect().height : undefined;
+    const from = animate && dropdowns.indexOf(previous) < dropdowns.indexOf(dropdown) ? 'right' : 'left';
+
     dropdowns.forEach((d) => d !== dropdown && isOpen(d) && setOpen(d, false, true));
-    setOpen(dropdown, true, another);
+    if (animate) startLeaving(previous, from === 'right' ? 'left' : 'right');
+    if (animate) parts(dropdown).panel.dataset.from = from;
+    else delete parts(dropdown).panel?.dataset.from;
+    setOpen(dropdown, true, !!previous);
+    if (fromHeight) morphHeight(content(dropdown), fromHeight);
   }
 
   const closeAll = () => dropdowns.forEach((d) => isOpen(d) && setOpen(d, false));
@@ -166,7 +237,9 @@ function bindDropdowns(root) {
   return () => {
     ac.abort();
     closeTimers.forEach(clearTimeout);
+    leaveTimers.forEach(clearTimeout);
     closeAll();
+    dropdowns.forEach(clearLeaving);
   };
 }
 
