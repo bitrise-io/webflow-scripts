@@ -142,6 +142,49 @@ async function inlineFonts(css) {
   }, css);
 }
 
+const ICON_USE_RE = /^(https?:\/\/[^#]+)#(.+)$/;
+
+/**
+ * Browsers refuse to render <use href="https://bitrise.io/…/sprite.svg#icon"> on any other origin (and the file is
+ * served without CORS headers), so the dropdown icons would be missing on docs, app, support, etc. Inline the
+ * symbols that the element uses instead: its <use> elements are pointed at local `#id` references and the returned
+ * <svg> sprite holds the symbols. The caller appends the sprite next to the element's markup.
+ * The element's URLs must already be absolute.
+ * @param {Element} element
+ * @returns {Promise<string>} the sprite markup, or an empty string when the element uses no external icons
+ */
+async function inlineIconSprites(element) {
+  const uses = [...element.querySelectorAll('use[href]')].filter((use) => ICON_USE_RE.test(use.getAttribute('href')));
+  const spriteUrls = [...new Set(uses.map((use) => ICON_USE_RE.exec(use.getAttribute('href'))[1]))];
+  const sprites = new Map(
+    await Promise.all(
+      spriteUrls.map(async (url) => {
+        const response = await safeFetch(url, `icons ${url.split('/').pop()}`);
+        return [url, await response.text()];
+      }),
+    ),
+  );
+
+  const symbols = new Map(); // "url#id" -> symbol markup to embed, or '' when the id already exists locally
+  uses.forEach((use) => {
+    const [, url, id] = ICON_USE_RE.exec(use.getAttribute('href'));
+    const key = `${url}#${id}`;
+    if (!symbols.has(key)) {
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const symbol = new RegExp(`<symbol\\b[^>]*\\bid="${escaped}"[^>]*>[\\s\\S]*?</symbol>`).exec(sprites.get(url));
+      if (element.querySelector(`[id="${id}"]`)) symbols.set(key, '');
+      else if (symbol) symbols.set(key, symbol[0]);
+      else process.stdout.write(`\x1b[33micon ${id} not found in ${url}\x1b[0m\n`);
+    }
+    if (symbols.has(key)) use.setAttribute('href', `#${id}`);
+  });
+
+  const used = [...new Set(symbols.values())].filter(Boolean);
+  return used.length
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">${used.join('')}</svg>`
+    : '';
+}
+
 /**
  * Build the navigation loader script.
  *
@@ -176,6 +219,7 @@ async function buildNavigation() {
   } else {
     process.stdout.write(`\x1b[32mdone\x1b[0m\n`);
     rewriteURLs(navElement);
+    const navIcons = await inlineIconSprites(navElement);
 
     // Extract inline <style> blocks from w-embed divs inside the nav.
     // These contain nav-specific CSS (animations, variables, responsive rules)
@@ -195,7 +239,7 @@ async function buildNavigation() {
         backdrops.push(el.outerHTML);
       }
     }
-    html.nav = navElement.outerHTML + backdrops.join('');
+    html.nav = navElement.outerHTML + backdrops.join('') + navIcons;
   }
 
   process.stdout.write(`Extracting footer HTML: `);
@@ -206,7 +250,7 @@ async function buildNavigation() {
   } else {
     process.stdout.write(`\x1b[32mdone\x1b[0m\n`);
     rewriteURLs(footerElement);
-    html.footer = footerElement.outerHTML;
+    html.footer = footerElement.outerHTML + (await inlineIconSprites(footerElement));
   }
 
   // --- Collect the styles ---
@@ -285,6 +329,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  inlineIconSprites,
   rewriteCSSUrls,
   inlineFonts,
   CSS_HREF_PATTERNS,
