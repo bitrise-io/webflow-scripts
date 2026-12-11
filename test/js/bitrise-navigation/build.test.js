@@ -2,7 +2,9 @@ import { createRequire } from 'module';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 const require = createRequire(import.meta.url);
+const { JSDOM } = require('jsdom');
 const {
+  inlineIconSprites,
   rewriteCSSUrls,
   inlineFonts,
   CSS_HREF_PATTERNS,
@@ -61,5 +63,43 @@ describe('selectors', () => {
     ];
     hrefs.forEach((href, i) => expect(CSS_HREF_PATTERNS[i].test(href)).toBe(true));
     expect(CSS_HREF_PATTERNS.some((p) => p.test('/_astro/_..CuM9OnlT.css'))).toBe(false);
+  });
+});
+
+describe('inlineIconSprites', () => {
+  const SPRITE_URL = 'https://bitrise.io/data/nav-icons-abc.svg';
+  const sprite =
+    '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="a" overflow="visible"><path d="M0 0"/></symbol>' +
+    '<symbol id="b"><path d="M1 1"/></symbol><symbol id="unused"><path d="M2 2"/></symbol></svg>';
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('points <use> at local ids and returns a sprite with only the symbols that are used', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, text: async () => sprite }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { document } = new JSDOM(
+      `<div><svg><use href="${SPRITE_URL}#a"></use></svg><svg><use href="${SPRITE_URL}#b"></use></svg>` +
+        `<svg><use href="${SPRITE_URL}#a"></use></svg><svg><use href="#local"></use></svg></div>`,
+    ).window;
+    const element = document.querySelector('div');
+
+    const result = await inlineIconSprites(element);
+
+    expect([...element.querySelectorAll('use')].map((u) => u.getAttribute('href'))).toEqual([
+      '#a',
+      '#b',
+      '#a',
+      '#local',
+    ]);
+    expect(result).toContain('<symbol id="a"');
+    expect(result).toContain('<symbol id="b"');
+    expect(result).not.toContain('unused');
+    expect(result.match(/<symbol id="a"/g)).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns nothing when the element has no external icons', async () => {
+    const { document } = new JSDOM('<div><svg><use href="#local"></use></svg></div>').window;
+    expect(await inlineIconSprites(document.querySelector('div'))).toBe('');
   });
 });
