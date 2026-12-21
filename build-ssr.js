@@ -15,8 +15,8 @@ const webpackBuild = (config) =>
 const buildPath = path.resolve(__dirname, 'build');
 const distPath = path.resolve(__dirname, 'dist');
 
-// Usage: node build-ssr.js [integrations] [career-maps] — renders the named pages, or all of them without names.
-const renderers = ['integrations', 'career-maps'];
+// Usage: node build-ssr.js [career-maps] — renders the named pages, or all of them without names.
+const renderers = ['career-maps'];
 const selectedRenderers = process.argv.slice(2);
 const unknownRenderers = selectedRenderers.filter((name) => !renderers.includes(name));
 if (unknownRenderers.length) {
@@ -28,7 +28,6 @@ const ssrWebpackConfig = {
   target: 'node',
   mode: 'production',
   entry: {
-    integrations: path.resolve(__dirname, 'src/js/integrations/ssr.js'),
     'career-maps': path.resolve(__dirname, 'src/js/career-maps/ssr.js'),
   },
   output: {
@@ -41,10 +40,6 @@ const ssrWebpackConfig = {
   },
   module: {
     rules: [
-      {
-        resourceQuery: /raw/,
-        type: 'asset/source',
-      },
       {
         // The same URLs as in the browser bundle (see webpack.config.js), where the images are published.
         test: /\.(png|jpe?g|gif|svg|webp)$/i,

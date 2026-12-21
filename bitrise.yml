@@ -98,45 +98,6 @@ workflows:
     meta:
       bitrise.io:
         stack: ubuntu-latest-stable
-  deploy_stacks_worker:
-    description: |
-      The workflow executes the tests. The *retry_on_failure* test repetition mode is enabled.
-
-      Next steps:
-      - Check out [Getting started with iOS apps](https://devcenter.bitrise.io/en/getting-started/getting-started-with-ios-apps.html).
-    summary: Collect career framework data from Confluence and upload the collection
-      to Google Web Services.
-    steps:
-    - bundle::Setup_environment: {}
-    - bundle::Step_bundle:
-        title: Deploy Cloudflare Worker
-        inputs:
-        - WORKER_NAME: stacks
-    triggers:
-      push:
-      - changed_files:
-          regex: (src/js/stacks/(worker\.js|wrangler\.toml|render\.js|renderOverview\.js|stackIcons\.js|StacksService\.js|config\.js)|src/js/shared/format\.js)
-        branch: main
-    meta:
-      bitrise.io:
-        stack: ubuntu-latest-stable
-  deploy_integrations_worker:
-    description: Deploy the integrations proxy Cloudflare Worker.
-    summary: Deploy the integrations worker when its code or config changes on main.
-    steps:
-    - bundle::Setup_environment: {}
-    - bundle::Step_bundle:
-        title: Deploy Cloudflare Worker
-        inputs:
-        - WORKER_NAME: integrations
-    triggers:
-      push:
-      - changed_files:
-          regex: src/js/integrations/(worker\.js|wrangler\.toml)
-        branch: main
-    meta:
-      bitrise.io:
-        stack: ubuntu-latest-stable
   deploy_app_navigator_worker:
     description: Deploy the app-navigator proxy Cloudflare Worker.
     summary: Deploy the app-navigator worker when its code or config changes on main.
@@ -439,29 +400,6 @@ workflows:
       - changed_files:
           regex: "^.*bitrise-navigation.*$"
         branch: main
-    meta:
-      bitrise.io:
-        stack: ubuntu-latest-stable
-  build_integrations_ssr:
-    steps:
-    - bundle::Setup_environment: {}
-    - npm@1:
-        inputs:
-        - command: run build:ssr -- integrations
-        title: Build webflow-scripts files
-    - script@1:
-        title: Deploy Integrations SSR to GCS
-        inputs:
-        - content: |
-            #!/usr/bin/env bash
-            # fail if any commands fails
-            set -e
-            # make pipelines' return status equal the last command to exit with a non-zero status, or zero if all commands exit successfully
-            set -o pipefail
-            # debug log
-            set -x
-
-            ./integrations-ssr-deploy.sh "$GCP_SA_SECRET_B64"
     meta:
       bitrise.io:
         stack: ubuntu-latest-stable
