@@ -98,28 +98,6 @@ workflows:
     meta:
       bitrise.io:
         stack: ubuntu-latest-stable
-  deploy_stacks_worker:
-    description: |
-      The workflow executes the tests. The *retry_on_failure* test repetition mode is enabled.
-
-      Next steps:
-      - Check out [Getting started with iOS apps](https://devcenter.bitrise.io/en/getting-started/getting-started-with-ios-apps.html).
-    summary: Collect career framework data from Confluence and upload the collection
-      to Google Web Services.
-    steps:
-    - bundle::Setup_environment: {}
-    - bundle::Step_bundle:
-        title: Deploy Cloudflare Worker
-        inputs:
-        - WORKER_NAME: stacks
-    triggers:
-      push:
-      - changed_files:
-          regex: (src/js/stacks/(worker\.js|wrangler\.toml|render\.js|renderOverview\.js|stackIcons\.js|StacksService\.js|config\.js)|src/js/shared/format\.js)
-        branch: main
-    meta:
-      bitrise.io:
-        stack: ubuntu-latest-stable
   deploy_app_navigator_worker:
     description: Deploy the app-navigator proxy Cloudflare Worker.
     summary: Deploy the app-navigator worker when its code or config changes on main.
